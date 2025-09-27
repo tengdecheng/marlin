@@ -51,7 +51,8 @@ def benchmark_quant(A, B, C, s, thread_k, thread_n, sms):
     }
 
 # Pass the SM count for known GPUs to avoid the kernel having to query this information (this is very minor)
-gpu = torch.cuda.get_device_name(0)
+# gpu = torch.cuda.get_device_name(0)
+gpu = 'A100'
 if 'A100' in gpu:
     SMS = 108
 elif 'A10' in gpu:
@@ -60,6 +61,8 @@ elif '3090' in gpu:
     SMS = 82
 elif 'A6000' in gpu:
     SMS = 84
+elif 'H20' in gpu:
+    SMS = 78
 else:
     SMS = -1
 
