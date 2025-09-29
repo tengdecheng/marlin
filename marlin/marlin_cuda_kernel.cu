@@ -64,7 +64,7 @@ __device__ inline void cp_async4_pred(void *smem_ptr, const void *glob_ptr, bool
       "r"(smem), "l"(glob_ptr), "n"(BYTES));
 }
 
-#define USE_OLD_CP_ASYNC_STREAM
+// #define USE_OLD_CP_ASYNC_STREAM
 #ifdef USE_OLD_CP_ASYNC_STREAM
 // Asynchronous global->shared copy with a cache hint indicating that the values may be evicted immediately; used for
 // quantized weights B, which are only accessed precisely once and should thus not pollute the L2 cache which we need
@@ -82,20 +82,14 @@ __device__ inline void cp_async4_stream(void *smem_ptr, const void *glob_ptr)
       "l"(glob_ptr), "n"(BYTES));
 }
 #else
-__device__ __forceinline__ void cp_async4_stream(void *smem_ptr, const void *gmem_ptr)
+__device__ inline void cp_async4_stream(void *smem_ptr, const void *gmem_ptr)
 {
   constexpr int BYTES = 16;
   uint32_t smem = static_cast<uint32_t>(__cvta_generic_to_shared(smem_ptr));
-  uint32_t gmem = static_cast<uint32_t>(__cvta_generic_to_global(gmem_ptr));
-
   asm volatile(
       "{\n\t"
-      "   .reg .b64 p;\n"
-      // "   createpolicy.fractional.L2::evict_first.L2::evict_unchanged.b64 p, 1.0;"
-      "   createpolicy.fractional.L2::evict_first.b64 p, 1.0;\n\t"
-      "   cp.async.cg.shared.global.L2::cache_hint [%0], [%1], %2, p;\n\t"
-      "}\n\t" ::"r"(smem),
-      "r"(gmem), "n"(BYTES));
+      "   cp.async.cg.shared.global.L2::128B [%0], [%1], %2;\n\t"
+      "}\n\t" ::"r"(smem), "l"(gmem_ptr), "n"(BYTES));
 }
 #endif
 
@@ -240,6 +234,12 @@ __global__ void Marlin(
   // While this kind of partitioning makes things somewhat more complicated, it ensures good utilization of all SMs
   // for many kinds of shape and GPU configurations, while requiring as few slow global cross-threadblock reductions as
   // possible.
+
+  if (blockIdx.x == 0 && threadIdx.x == 0)
+  {
+    printf("(prob_m,prob_n,prob_k)=(%d,%d,%d), Threads: %d, thread_m_blocks: %d, thread_n_blocks: %d, thread_k_blocks: %d, stages: %d.\n", prob_m, prob_n, prob_k,
+           threads, thread_m_blocks, thread_n_blocks, thread_k_blocks, stages);
+  }
 
   // For larger GEMMs we run multiple batchsize 64 versions in parallel for a better partitioning with less reductions
   int parallel = 1;
@@ -438,11 +438,7 @@ __global__ void Marlin(
 #pragma unroll
       for (int i = 0; i < b_sh_wr_iters; i++)
       {
-#ifdef USE_OLD_CP_ASYNC_STREAM
         cp_async4_stream(&sh_b_stage[b_sh_wr_delta * i + b_sh_wr], B_ptr[i]);
-#else
-        cp_async4_stream(&sh_b_stage[b_sh_wr_delta * i + b_sh_wr], B_ptr[i]);
-#endif
         B_ptr[i] += b_gl_rd_delta_o;
       }
       // Only fetch scales if this tile starts a new group
@@ -450,11 +446,7 @@ __global__ void Marlin(
       {
         int4 *sh_s_stage = sh_s + s_sh_stage * pipe;
         if (s_sh_wr_pred)
-#ifdef USE_OLD_CP_ASYNC_STREAM
           cp_async4_stream(&sh_s_stage[s_sh_wr], &s[s_gl_rd]);
-#else
-          cp_async4_stream(&sh_s_stage[s_sh_wr], &s[s_gl_rd]);
-#endif
         s_gl_rd += s_gl_rd_delta;
       }
     }
@@ -744,11 +736,7 @@ __global__ void Marlin(
       if (group_blocks == -1 && last)
       {
         if (s_sh_wr_pred)
-#ifdef USE_OLD_CP_ASYNC_STREAM
           cp_async4_stream(&sh_s[s_sh_wr], &s[s_gl_rd]);
-#else
-          cp_async4_stream(&sh_s[s_sh_wr], &s[s_gl_rd]);
-#endif
         cp_async_fence();
       }
       thread_block_reduce();
