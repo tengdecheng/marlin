@@ -65,33 +65,32 @@ __device__ inline void cp_async4_pred(void *smem_ptr, const void *glob_ptr, bool
 }
 
 // #define USE_OLD_CP_ASYNC_STREAM
-#ifdef USE_OLD_CP_ASYNC_STREAM
-// Asynchronous global->shared copy with a cache hint indicating that the values may be evicted immediately; used for
-// quantized weights B, which are only accessed precisely once and should thus not pollute the L2 cache which we need
-// for inputs A and outputs C.
-__device__ inline void cp_async4_stream(void *smem_ptr, const void *glob_ptr)
-{
-  const int BYTES = 16;
-  uint32_t smem = static_cast<uint32_t>(__cvta_generic_to_shared(smem_ptr));
-  asm volatile(
-      "{\n"
-      "   .reg .b64 p;\n"
-      "   createpolicy.fractional.L2::evict_first.b64 p, 1.0;"
-      "   cp.async.cg.shared.global.L2::cache_hint [%0], [%1], %2, p;\n"
-      "}\n" ::"r"(smem),
-      "l"(glob_ptr), "n"(BYTES));
-}
-#else
-__device__ inline void cp_async4_stream(void *smem_ptr, const void *gmem_ptr)
+// #ifdef USE_OLD_CP_ASYNC_STREAM
+// // Asynchronous global->shared copy with a cache hint indicating that the values may be evicted immediately; used for
+// // quantized weights B, which are only accessed precisely once and should thus not pollute the L2 cache which we need
+// // for inputs A and outputs C.
+// __device__ inline void cp_async4_stream(void *smem_ptr, const void *glob_ptr)
+// {
+//   const int BYTES = 16;
+//   uint32_t smem = static_cast<uint32_t>(__cvta_generic_to_shared(smem_ptr));
+//   asm volatile(
+//       "{\n"
+//       "   .reg .b64 p;\n"
+//       "   createpolicy.fractional.L2::evict_first.b64 p, 1.0;"
+//       "   cp.async.cg.shared.global.L2::cache_hint [%0], [%1], %2, p;\n"
+//       "}\n" ::"r"(smem),
+//       "l"(glob_ptr), "n"(BYTES));
+// }
+__device__ __forceinline__ void cp_async4_stream(void *smem_ptr, const void *gmem_ptr)
 {
   constexpr int BYTES = 16;
   uint32_t smem = static_cast<uint32_t>(__cvta_generic_to_shared(smem_ptr));
   asm volatile(
       "{\n\t"
       "   cp.async.cg.shared.global.L2::128B [%0], [%1], %2;\n\t"
-      "}\n\t" ::"r"(smem), "l"(gmem_ptr), "n"(BYTES));
+      "}\n\t" ::"r"(smem),
+      "l"(gmem_ptr), "n"(BYTES));
 }
-#endif
 
 // Async copy fence.
 __device__ inline void cp_async_fence()
@@ -234,12 +233,6 @@ __global__ void Marlin(
   // While this kind of partitioning makes things somewhat more complicated, it ensures good utilization of all SMs
   // for many kinds of shape and GPU configurations, while requiring as few slow global cross-threadblock reductions as
   // possible.
-
-  if (blockIdx.x == 0 && threadIdx.x == 0)
-  {
-    printf("(prob_m,prob_n,prob_k)=(%d,%d,%d), Threads: %d, thread_m_blocks: %d, thread_n_blocks: %d, thread_k_blocks: %d, stages: %d.\n", prob_m, prob_n, prob_k,
-           threads, thread_m_blocks, thread_n_blocks, thread_k_blocks, stages);
-  }
 
   // For larger GEMMs we run multiple batchsize 64 versions in parallel for a better partitioning with less reductions
   int parallel = 1;
